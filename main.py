@@ -7,6 +7,7 @@ BOARD_SIZE = CELL_SIZE * 3
 
 WIN_COLOR = "#7CFC90"
 FLASH_BG = "#FFF3B0"
+NORMAL_BG = "#F4F4F4"
 
 # ---------------- SOUND (Windows + fallback) ----------------
 def play_sound(kind="click"):
@@ -48,15 +49,20 @@ def pulse_turn_label(times=6):
 
 def show_banner(text, kind="info"):
     """Show a message INSIDE the app (no popup)."""
-    # simple color logic
+    global banner_job
     bg = "#E6F4EA" if kind == "win" else "#FCE8E6" if kind == "draw" else "#E8F0FE"
     banner_label.config(text=text, bg=bg)
-    banner_frame.pack(fill="x", padx=20, pady=(0, 10))
-    # auto-hide after 1.2s
-    root.after(1200, hide_banner)
+    if banner_job is not None:
+        root.after_cancel(banner_job)  # a newer banner must not be hidden early
+    banner_job = root.after(1200, hide_banner)
 
 def hide_banner():
-    banner_frame.pack_forget()
+    """Clear the banner but keep its space, so the board does not jump."""
+    global banner_job
+    if banner_job is not None:
+        root.after_cancel(banner_job)
+        banner_job = None
+    banner_label.config(text=" ", bg=banner_frame.cget("bg"))
 
 def show_screen(frame_to_show):
     """Only show one main screen at a time."""
@@ -66,8 +72,17 @@ def show_screen(frame_to_show):
     frame_to_show.pack(fill="both", expand=True)
 
 # ---------------- GAME STATE ----------------
+def cancel_pending_round():
+    """Stop the scheduled 'next round' so it cannot fire after a reset."""
+    global pending_round
+    if pending_round is not None:
+        root.after_cancel(pending_round)
+        pending_round = None
+
 def reset_match_state():
     global round_number, x_wins, o_wins, draws, start_player, current_player
+    cancel_pending_round()
+    hide_banner()
     round_number = 1
     x_wins = 0
     o_wins = 0
@@ -84,6 +99,17 @@ def reset_board_state():
         for j in range(3):
             buttons[i][j].config(text="", bg=NORMAL_BG)
     update_top_panel()
+
+def reset_round():
+    """Reset Round button: ignored while a finished round is still showing."""
+    if board_locked:
+        return
+    reset_board_state()
+
+def reset_match():
+    """Reset Match button."""
+    reset_match_state()
+    reset_board_state()
 
 # ---------------- GAME LOGIC ----------------
 def start_game():
@@ -168,7 +194,7 @@ def check_round_end():
             show_banner(f"Round won by {p2_name} (O)!", kind="win")
 
         update_top_panel()
-        root.after(900, next_round_or_end)  # short pause inside same window
+        schedule_next_round()  # short pause inside same window
         return True
 
     # draw
@@ -178,15 +204,20 @@ def check_round_end():
         play_sound("draw")
         show_banner("Round ended in a draw!", kind="draw")
         update_top_panel()
-        root.after(900, next_round_or_end)
+        schedule_next_round()
         return True
 
     return False
 
-def next_round_or_end():
-    """Move to next round or show match summary screen ."""
-    global round_number, start_player
+def schedule_next_round():
+    global pending_round
+    pending_round = root.after(900, next_round_or_end)
 
+def next_round_or_end():
+    """Move to next round or show match summary screen."""
+    global round_number, start_player, pending_round
+
+    pending_round = None
     round_number += 1
 
     if round_number > MAX_ROUNDS:
@@ -201,8 +232,6 @@ def show_match_summary():
     """Show final stats on an in-app screen."""
     p1_wins = x_wins
     p2_wins = o_wins
-    p1_losses = p2_wins
-    p2_losses = p1_wins
 
     if p1_wins > p2_wins:
         overall = f"Overall Winner: {p1_name} (X)"
@@ -214,7 +243,7 @@ def show_match_summary():
     summary = (
         f"Match Finished ({MAX_ROUNDS} rounds)\n\n"
         f"{p1_name} (X): Wins = {p1_wins}\n"
-        f"{p2_name} (O): Wins = {p2_wins},\n"
+        f"{p2_name} (O): Wins = {p2_wins}\n"
         f"Draws: {draws}\n\n"
         f"{overall}"
     )
@@ -230,6 +259,8 @@ def play_again():
 
 def back_to_start():
     """Go back to name input screen."""
+    cancel_pending_round()
+    hide_banner()
     show_screen(start_screen)
 
 def update_top_panel():
@@ -246,8 +277,9 @@ def update_top_panel():
 
 # ---------------- UI ----------------
 root = tk.Tk()
-root.title("Tic-Tac-Toe (One Window)")
-root.geometry("1000x800")  # large window
+root.title("Tic-Tac-Toe")
+root.geometry("1000x820")  # large window
+root.minsize(900, 780)
 
 # keyboard shortcuts
 root.bind("<F11>", toggle_fullscreen)
@@ -286,7 +318,7 @@ hint.pack(pady=10)
 game_screen = tk.Frame(root)
 
 top_frame = tk.Frame(game_screen)
-top_frame.pack(pady=(18, 6))
+top_frame.pack(pady=(10, 4))
 
 tk.Label(top_frame, text="Tic-Tac-Toe", font=("Arial", 28, "bold")).pack()
 
@@ -302,14 +334,15 @@ round_label.pack()
 score_label = tk.Label(top_frame, text="Score  X:0   O:0   Draws:0", font=("Arial", 14))
 score_label.pack(pady=(8, 0))
 
-# banner (hidden by default)
+# banner (empty by default, but its space is always reserved)
 banner_frame = tk.Frame(game_screen)
-banner_label = tk.Label(banner_frame, text="", font=("Arial", 14), pady=8)
+banner_frame.pack(fill="x", padx=20, pady=(4, 0))
+banner_label = tk.Label(banner_frame, text=" ", font=("Arial", 14), pady=6)
 banner_label.pack(fill="x")
 
 # board
 canvas = tk.Canvas(game_screen, width=BOARD_SIZE, height=BOARD_SIZE)
-canvas.pack(pady=18)
+canvas.pack(pady=8)
 
 # grid lines
 canvas.create_line(CELL_SIZE, 0, CELL_SIZE, BOARD_SIZE, width=6)
@@ -321,14 +354,20 @@ buttons = []
 for i in range(3):
     row = []
     for j in range(3):
-        b = tk.Button(
+        # Label, not Button: tk.Button ignores bg on macOS, which would hide
+        # the green winning highlight.
+        b = tk.Label(
             game_screen,
             text="",
             font=("Arial", 42, "bold"),
             width=2,
             height=1,
-            command=lambda i=i, j=j: make_move(i, j)
+            bg=NORMAL_BG,
+            relief="ridge",
+            bd=2,
+            cursor="hand2",
         )
+        b.bind("<Button-1>", lambda event, i=i, j=j: make_move(i, j))
         canvas.create_window(
             j * CELL_SIZE + CELL_SIZE // 2,
             i * CELL_SIZE + CELL_SIZE // 2,
@@ -337,17 +376,16 @@ for i in range(3):
         row.append(b)
     buttons.append(row)
 
-NORMAL_BG = buttons[0][0].cget("bg")
 
 # controls
 controls = tk.Frame(game_screen)
 controls.pack(pady=(8, 18))
 
 tk.Button(controls, text="Reset Round", font=("Arial", 13), width=14,
-          command=reset_board_state).grid(row=0, column=0, padx=8)
+          command=reset_round).grid(row=0, column=0, padx=8)
 
 tk.Button(controls, text="Reset Match", font=("Arial", 13), width=14,
-          command=lambda: (reset_match_state(), reset_board_state())).grid(row=0, column=1, padx=8)
+          command=reset_match).grid(row=0, column=1, padx=8)
 
 tk.Button(controls, text="Back to Names", font=("Arial", 13), width=14,
           command=back_to_start).grid(row=0, column=2, padx=8)
@@ -384,6 +422,8 @@ p2_name = "Player 2"
 
 board = [["", "", ""] for _ in range(3)]
 board_locked = False
+pending_round = None   # id of the scheduled "next round" timer
+banner_job = None      # id of the scheduled "hide banner" timer
 
 reset_match_state()
 update_top_panel()
