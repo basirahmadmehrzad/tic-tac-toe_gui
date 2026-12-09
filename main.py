@@ -49,15 +49,20 @@ def pulse_turn_label(times=6):
 
 def show_banner(text, kind="info"):
     """Show a message INSIDE the app (no popup)."""
-    # simple color logic
+    global banner_job
     bg = "#E6F4EA" if kind == "win" else "#FCE8E6" if kind == "draw" else "#E8F0FE"
     banner_label.config(text=text, bg=bg)
-    banner_frame.pack(fill="x", padx=20, pady=(0, 10))
-    # auto-hide after 1.2s
-    root.after(1200, hide_banner)
+    if banner_job is not None:
+        root.after_cancel(banner_job)  # a newer banner must not be hidden early
+    banner_job = root.after(1200, hide_banner)
 
 def hide_banner():
-    banner_frame.pack_forget()
+    """Clear the banner but keep its space, so the board does not jump."""
+    global banner_job
+    if banner_job is not None:
+        root.after_cancel(banner_job)
+        banner_job = None
+    banner_label.config(text=" ", bg=banner_frame.cget("bg"))
 
 def show_screen(frame_to_show):
     """Only show one main screen at a time."""
@@ -67,8 +72,17 @@ def show_screen(frame_to_show):
     frame_to_show.pack(fill="both", expand=True)
 
 # ---------------- GAME STATE ----------------
+def cancel_pending_round():
+    """Stop the scheduled 'next round' so it cannot fire after a reset."""
+    global pending_round
+    if pending_round is not None:
+        root.after_cancel(pending_round)
+        pending_round = None
+
 def reset_match_state():
     global round_number, x_wins, o_wins, draws, start_player, current_player
+    cancel_pending_round()
+    hide_banner()
     round_number = 1
     x_wins = 0
     o_wins = 0
@@ -180,7 +194,7 @@ def check_round_end():
             show_banner(f"Round won by {p2_name} (O)!", kind="win")
 
         update_top_panel()
-        root.after(900, next_round_or_end)  # short pause inside same window
+        schedule_next_round()  # short pause inside same window
         return True
 
     # draw
@@ -218,8 +232,6 @@ def show_match_summary():
     """Show final stats on an in-app screen."""
     p1_wins = x_wins
     p2_wins = o_wins
-    p1_losses = p2_wins
-    p2_losses = p1_wins
 
     if p1_wins > p2_wins:
         overall = f"Overall Winner: {p1_name} (X)"
@@ -247,6 +259,8 @@ def play_again():
 
 def back_to_start():
     """Go back to name input screen."""
+    cancel_pending_round()
+    hide_banner()
     show_screen(start_screen)
 
 def update_top_panel():
@@ -304,7 +318,7 @@ hint.pack(pady=10)
 game_screen = tk.Frame(root)
 
 top_frame = tk.Frame(game_screen)
-top_frame.pack(pady=(18, 6))
+top_frame.pack(pady=(10, 4))
 
 tk.Label(top_frame, text="Tic-Tac-Toe", font=("Arial", 28, "bold")).pack()
 
@@ -340,14 +354,20 @@ buttons = []
 for i in range(3):
     row = []
     for j in range(3):
-        b = tk.Button(
+        # Label, not Button: tk.Button ignores bg on macOS, which would hide
+        # the green winning highlight.
+        b = tk.Label(
             game_screen,
             text="",
             font=("Arial", 42, "bold"),
             width=2,
             height=1,
-            command=lambda i=i, j=j: make_move(i, j)
+            bg=NORMAL_BG,
+            relief="ridge",
+            bd=2,
+            cursor="hand2",
         )
+        b.bind("<Button-1>", lambda event, i=i, j=j: make_move(i, j))
         canvas.create_window(
             j * CELL_SIZE + CELL_SIZE // 2,
             i * CELL_SIZE + CELL_SIZE // 2,
