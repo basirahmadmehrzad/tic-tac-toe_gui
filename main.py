@@ -7,6 +7,7 @@ BOARD_SIZE = CELL_SIZE * 3
 
 WIN_COLOR = "#7CFC90"
 FLASH_BG = "#FFF3B0"
+NORMAL_BG = "#F4F4F4"
 
 # ---------------- SOUND (Windows + fallback) ----------------
 def play_sound(kind="click"):
@@ -84,6 +85,17 @@ def reset_board_state():
         for j in range(3):
             buttons[i][j].config(text="", bg=NORMAL_BG)
     update_top_panel()
+
+def reset_round():
+    """Reset Round button: ignored while a finished round is still showing."""
+    if board_locked:
+        return
+    reset_board_state()
+
+def reset_match():
+    """Reset Match button."""
+    reset_match_state()
+    reset_board_state()
 
 # ---------------- GAME LOGIC ----------------
 def start_game():
@@ -178,15 +190,20 @@ def check_round_end():
         play_sound("draw")
         show_banner("Round ended in a draw!", kind="draw")
         update_top_panel()
-        root.after(900, next_round_or_end)
+        schedule_next_round()
         return True
 
     return False
 
-def next_round_or_end():
-    """Move to next round or show match summary screen ."""
-    global round_number, start_player
+def schedule_next_round():
+    global pending_round
+    pending_round = root.after(900, next_round_or_end)
 
+def next_round_or_end():
+    """Move to next round or show match summary screen."""
+    global round_number, start_player, pending_round
+
+    pending_round = None
     round_number += 1
 
     if round_number > MAX_ROUNDS:
@@ -214,7 +231,7 @@ def show_match_summary():
     summary = (
         f"Match Finished ({MAX_ROUNDS} rounds)\n\n"
         f"{p1_name} (X): Wins = {p1_wins}\n"
-        f"{p2_name} (O): Wins = {p2_wins},\n"
+        f"{p2_name} (O): Wins = {p2_wins}\n"
         f"Draws: {draws}\n\n"
         f"{overall}"
     )
@@ -246,8 +263,9 @@ def update_top_panel():
 
 # ---------------- UI ----------------
 root = tk.Tk()
-root.title("Tic-Tac-Toe (One Window)")
-root.geometry("1000x800")  # large window
+root.title("Tic-Tac-Toe")
+root.geometry("1000x820")  # large window
+root.minsize(900, 780)
 
 # keyboard shortcuts
 root.bind("<F11>", toggle_fullscreen)
@@ -302,14 +320,15 @@ round_label.pack()
 score_label = tk.Label(top_frame, text="Score  X:0   O:0   Draws:0", font=("Arial", 14))
 score_label.pack(pady=(8, 0))
 
-# banner (hidden by default)
+# banner (empty by default, but its space is always reserved)
 banner_frame = tk.Frame(game_screen)
-banner_label = tk.Label(banner_frame, text="", font=("Arial", 14), pady=8)
+banner_frame.pack(fill="x", padx=20, pady=(4, 0))
+banner_label = tk.Label(banner_frame, text=" ", font=("Arial", 14), pady=6)
 banner_label.pack(fill="x")
 
 # board
 canvas = tk.Canvas(game_screen, width=BOARD_SIZE, height=BOARD_SIZE)
-canvas.pack(pady=18)
+canvas.pack(pady=8)
 
 # grid lines
 canvas.create_line(CELL_SIZE, 0, CELL_SIZE, BOARD_SIZE, width=6)
@@ -337,17 +356,16 @@ for i in range(3):
         row.append(b)
     buttons.append(row)
 
-NORMAL_BG = buttons[0][0].cget("bg")
 
 # controls
 controls = tk.Frame(game_screen)
 controls.pack(pady=(8, 18))
 
 tk.Button(controls, text="Reset Round", font=("Arial", 13), width=14,
-          command=reset_board_state).grid(row=0, column=0, padx=8)
+          command=reset_round).grid(row=0, column=0, padx=8)
 
 tk.Button(controls, text="Reset Match", font=("Arial", 13), width=14,
-          command=lambda: (reset_match_state(), reset_board_state())).grid(row=0, column=1, padx=8)
+          command=reset_match).grid(row=0, column=1, padx=8)
 
 tk.Button(controls, text="Back to Names", font=("Arial", 13), width=14,
           command=back_to_start).grid(row=0, column=2, padx=8)
@@ -384,6 +402,8 @@ p2_name = "Player 2"
 
 board = [["", "", ""] for _ in range(3)]
 board_locked = False
+pending_round = None   # id of the scheduled "next round" timer
+banner_job = None      # id of the scheduled "hide banner" timer
 
 reset_match_state()
 update_top_panel()
